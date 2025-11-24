@@ -12,6 +12,9 @@
 (define-constant ERR_SKILL_NOT_FOUND (err u108))
 (define-constant ERR_INVALID_MENTOR (err u109))
 (define-constant ERR_SELF_MENTORING (err u110))
+(define-constant ERR_CANNOT_ENDORSE_SELF (err u111))
+(define-constant ERR_ALREADY_ENDORSED (err u112))
+(define-constant ERR_INVALID_ENDORSEMENT (err u113))
 
 (define-data-var next-badge-id uint u1)
 (define-data-var total-badges uint u0)
@@ -41,6 +44,11 @@
     earned-at: uint,
     verification-proof: (string-ascii 100)
   }
+)
+
+(define-map badge-endorsements
+  { badge-id: uint, endorser: principal }
+  { endorsement: (string-ascii 100), endorsed-at: uint }
 )
 
 (define-map user-badges
@@ -194,6 +202,24 @@
   )
 )
 
+(define-public (endorse-badge (badge-id uint) (endorsement (string-ascii 100)))
+  (let
+    (
+      (badge-info (unwrap! (map-get? badges { badge-id: badge-id }) ERR_BADGE_NOT_FOUND))
+      (existing (map-get? badge-endorsements { badge-id: badge-id, endorser: tx-sender }))
+      (current-block u1)
+    )
+    (asserts! (not (is-eq tx-sender (get holder badge-info))) ERR_CANNOT_ENDORSE_SELF)
+    (asserts! (> (len endorsement) u0) ERR_INVALID_ENDORSEMENT)
+    (asserts! (is-none existing) ERR_ALREADY_ENDORSED)
+    (map-set badge-endorsements
+      { badge-id: badge-id, endorser: tx-sender }
+      { endorsement: endorsement, endorsed-at: current-block }
+    )
+    (ok true)
+  )
+)
+
 (define-public (establish-mentorship (mentee principal) (skill-id uint))
   (let
     (
@@ -259,6 +285,10 @@
 
 (define-read-only (get-badge (badge-id uint))
   (map-get? badges { badge-id: badge-id })
+)
+
+(define-read-only (get-badge-endorsement (badge-id uint) (endorser principal))
+  (map-get? badge-endorsements { badge-id: badge-id, endorser: endorser })
 )
 
 (define-read-only (get-user-badge (user principal) (skill-id uint))
