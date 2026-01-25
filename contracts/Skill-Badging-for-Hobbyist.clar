@@ -15,6 +15,13 @@
 (define-constant ERR_CANNOT_ENDORSE_SELF (err u111))
 (define-constant ERR_ALREADY_ENDORSED (err u112))
 (define-constant ERR_INVALID_ENDORSEMENT (err u113))
+(define-constant ERR_TRANSFER_DISABLED (err u114))
+(define-constant ERR_NOT_BADGE_OWNER (err u115))
+
+(define-map badge-transfer-settings
+  { badge-id: uint }
+  { transferable: bool, transfer-count: uint, max-transfers: uint }
+)
 
 (define-data-var next-badge-id uint u1)
 (define-data-var total-badges uint u0)
@@ -321,6 +328,68 @@
 
 (define-read-only (get-badge-owner (badge-id uint))
   (nft-get-owner? skill-badge badge-id)
+)
+
+(define-public (enable-badge-transfer (badge-id uint) (max-transfers uint))
+  (let
+    (
+      (badge-info (unwrap! (map-get? badges { badge-id: badge-id }) ERR_BADGE_NOT_FOUND))
+    )
+    (asserts! (is-eq tx-sender (get holder badge-info)) ERR_NOT_BADGE_OWNER)
+    (map-set badge-transfer-settings
+      { badge-id: badge-id }
+      { transferable: true, transfer-count: u0, max-transfers: max-transfers }
+    )
+    (ok true)
+  )
+)
+
+(define-public (transfer-badge (badge-id uint) (recipient principal))
+  (let
+    (
+      (badge-info (unwrap! (map-get? badges { badge-id: badge-id }) ERR_BADGE_NOT_FOUND))
+      (transfer-settings (unwrap! (map-get? badge-transfer-settings { badge-id: badge-id }) ERR_TRANSFER_DISABLED))
+      (current-holder (get holder badge-info))
+    )
+    (asserts! (is-eq tx-sender current-holder) ERR_NOT_BADGE_OWNER)
+    (asserts! (get transferable transfer-settings) ERR_TRANSFER_DISABLED)
+    (asserts! (< (get transfer-count transfer-settings) (get max-transfers transfer-settings)) ERR_TRANSFER_DISABLED)
+    (asserts! (is-none (map-get? user-badges { user: recipient, skill-id: (get skill-id badge-info) })) ERR_BADGE_ALREADY_EXISTS)
+    (try! (nft-transfer? skill-badge badge-id current-holder recipient))
+    (map-set badges
+      { badge-id: badge-id }
+      (merge badge-info { holder: recipient, verified: false, mentor: none })
+    )
+    (map-delete user-badges { user: current-holder, skill-id: (get skill-id badge-info) })
+    (map-set user-badges
+      { user: recipient, skill-id: (get skill-id badge-info) }
+      { badge-id: badge-id, level: (get level badge-info) }
+    )
+    (map-set badge-transfer-settings
+      { badge-id: badge-id }
+      (merge transfer-settings { transfer-count: (+ (get transfer-count transfer-settings) u1) })
+    )
+    (ok true)
+  )
+)
+
+(define-public (disable-badge-transfer (badge-id uint))
+  (let
+    (
+      (badge-info (unwrap! (map-get? badges { badge-id: badge-id }) ERR_BADGE_NOT_FOUND))
+    )
+    (asserts! (is-eq tx-sender (get holder badge-info)) ERR_NOT_BADGE_OWNER)
+    (map-set badge-transfer-settings
+      { badge-id: badge-id }
+      (merge (default-to { transferable: false, transfer-count: u0, max-transfers: u0 } (map-get? badge-transfer-settings { badge-id: badge-id }))
+             { transferable: false })
+    )
+    (ok true)
+  )
+)
+
+(define-read-only (get-badge-transfer-settings (badge-id uint))
+  (map-get? badge-transfer-settings { badge-id: badge-id })
 )
 
 (define-read-only (can-earn-badge (user principal) (skill-id uint) (level uint))
